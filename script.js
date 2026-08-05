@@ -43,6 +43,9 @@ scrollSpacer.style.height = `${SCROLL_LENGTH_VH}vh`;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setClearColor(COLOR_BG, 1);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(COLOR_BG, 3, 19);
@@ -53,6 +56,25 @@ const camera = new THREE.PerspectiveCamera(
   0.05,
   100
 );
+
+// ============================================================
+// Svetla — meko ambijentalno popunjavanje + "baterijska lampa" koja
+// prati kameru (spot light, jeftino: bez senki) + svetlo sijalice
+// koje se pali na kraju putanje.
+// ============================================================
+const hemiLight = new THREE.HemisphereLight(0x8fa0c0, 0x0a0806, 0.55);
+scene.add(hemiLight);
+
+const headlamp = new THREE.SpotLight(0xfff3e0, 3.2, 11, 0.55, 0.5, 1.6);
+headlamp.castShadow = false;
+scene.add(headlamp);
+const headlampTarget = new THREE.Object3D();
+scene.add(headlampTarget);
+headlamp.target = headlampTarget;
+
+const bulbLight = new THREE.PointLight(0xffdca8, 0, 6, 2);
+bulbLight.castShadow = false;
+scene.add(bulbLight);
 
 function resizeRenderer() {
   const w = window.innerWidth;
@@ -96,42 +118,66 @@ const conduitPoints = waypoints.slice(4, 10).map((p) => new THREE.Vector3(...p))
 const conduitCurve = new THREE.CatmullRomCurve3(conduitPoints, false, "catmullrom", 0.4);
 
 // ============================================================
-// Helperi za low-poly / wireframe izgled (tehnički, "blueprint" stil)
+// Helperi za osvetljene pune površine + tanka accent ivica (bez
+// wireframe-a preko cele scene, samo kao suptilan detalj po ivicama)
 // ============================================================
-function wireMesh(geometry, color = COLOR_ACCENT, opacity = 1) {
-  const mat = new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity });
-  return new THREE.LineSegments(new THREE.EdgesGeometry(geometry), mat);
-}
-
-function solidFill(geometry, color = COLOR_BG, opacity = 0.35) {
-  const mat = new THREE.MeshBasicMaterial({
+function litMesh(geometry, color, { roughness = 0.7, metalness = 0.1, opacity = 1, emissive = 0x000000, emissiveIntensity = 0 } = {}) {
+  const mat = new THREE.MeshStandardMaterial({
     color,
-    transparent: true,
+    roughness,
+    metalness,
+    transparent: opacity < 1,
     opacity,
-    side: THREE.DoubleSide,
-    depthWrite: false,
+    emissive,
+    emissiveIntensity,
+    side: opacity < 1 ? THREE.DoubleSide : THREE.FrontSide,
+    depthWrite: opacity >= 1,
   });
   return new THREE.Mesh(geometry, mat);
 }
 
-function group(...children) {
-  const g = new THREE.Group();
-  children.forEach((c) => g.add(c));
-  return g;
+function accentEdges(geometry, color = COLOR_ACCENT, opacity = 0.5) {
+  const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity });
+  return new THREE.LineSegments(new THREE.EdgesGeometry(geometry), mat);
 }
 
 // ============================================================
 // Scena: pod / soba (kontekst na početku putanje)
 // ============================================================
-const grid = new THREE.GridHelper(24, 24, COLOR_ACCENT, 0x333300);
-grid.position.set(0, 0, 5);
-grid.material.transparent = true;
-grid.material.opacity = 0.18;
-scene.add(grid);
+function makeFloorTexture() {
+  const size = 256;
+  const cvs = document.createElement("canvas");
+  cvs.width = cvs.height = size;
+  const c = cvs.getContext("2d");
+  c.fillStyle = "#232320";
+  c.fillRect(0, 0, size, size);
+  c.strokeStyle = "rgba(234,255,0,0.10)";
+  c.lineWidth = 2;
+  const step = size / 8;
+  for (let i = 0; i <= 8; i++) {
+    c.beginPath();
+    c.moveTo(i * step, 0);
+    c.lineTo(i * step, size);
+    c.stroke();
+    c.beginPath();
+    c.moveTo(0, i * step);
+    c.lineTo(size, i * step);
+    c.stroke();
+  }
+  const tex = new THREE.CanvasTexture(cvs);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(10, 40);
+  return tex;
+}
+
+const floor = litMesh(new THREE.PlaneGeometry(14, 50), 0xffffff, { roughness: 0.95, metalness: 0 });
+floor.material.map = makeFloorTexture();
+floor.rotation.x = -Math.PI / 2;
+floor.position.set(0, 0, -10);
+scene.add(floor);
 
 const wallGeo = new THREE.PlaneGeometry(6, 3);
-const wall = wireMesh(wallGeo, COLOR_ACCENT, 0.5);
-wall.add(solidFill(wallGeo, COLOR_BG, 0.85));
+const wall = litMesh(wallGeo, 0x38352e, { roughness: 0.92, metalness: 0 });
 wall.position.set(0, 1.5, 0.85);
 scene.add(wall);
 
@@ -139,12 +185,12 @@ scene.add(wall);
 // Utičnica (na zidu, na putu kamere) — plastična maska sa dve rupe + portal prsten
 // ============================================================
 const outletGroup = new THREE.Group();
-const outletPlate = wireMesh(new THREE.BoxGeometry(0.28, 0.28, 0.02), COLOR_ACCENT);
-outletPlate.add(solidFill(new THREE.BoxGeometry(0.28, 0.28, 0.02), 0x111111, 0.9));
+const outletPlate = litMesh(new THREE.BoxGeometry(0.28, 0.28, 0.02), 0xe9e4d4, { roughness: 0.45, metalness: 0 });
 outletGroup.add(outletPlate);
+outletGroup.add(accentEdges(new THREE.BoxGeometry(0.28, 0.28, 0.02), COLOR_ACCENT, 0.35));
 
 [-0.05, 0.05].forEach((dx) => {
-  const hole = wireMesh(new THREE.CylinderGeometry(0.025, 0.025, 0.03, 12), COLOR_ACCENT);
+  const hole = litMesh(new THREE.CylinderGeometry(0.025, 0.025, 0.03, 12), 0x0c0c0c, { roughness: 0.8, metalness: 0 });
   hole.rotation.x = Math.PI / 2;
   hole.position.set(dx, 0, 0.01);
   outletGroup.add(hole);
@@ -166,18 +212,10 @@ const TUBE_SEGMENTS = 48;
 const conduitRadius = 0.22;
 
 const conduitGeo = new THREE.TubeGeometry(conduitCurve, TUBE_SEGMENTS, conduitRadius, 8, false);
-const conduitMesh = new THREE.Mesh(
-  conduitGeo,
-  new THREE.MeshBasicMaterial({
-    color: 0x2a2a1a,
-    transparent: true,
-    opacity: 0.28,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  })
-);
+const conduitMesh = litMesh(conduitGeo, 0x59564a, { roughness: 0.55, metalness: 0.05, opacity: 0.38 });
+conduitMesh.material.depthWrite = false;
 scene.add(conduitMesh);
-scene.add(wireMesh(conduitGeo, COLOR_ACCENT, 0.35));
+scene.add(accentEdges(conduitGeo, COLOR_ACCENT, 0.22));
 
 function buildWireTube(angleOffset, radiusOffset, color) {
   const frames = conduitCurve.computeFrenetFrames(TUBE_SEGMENTS, false);
@@ -195,8 +233,7 @@ function buildWireTube(angleOffset, radiusOffset, color) {
   }
   const wireCurve = new THREE.CatmullRomCurve3(pts, false);
   const geo = new THREE.TubeGeometry(wireCurve, TUBE_SEGMENTS, 0.028, 6, false);
-  const mat = new THREE.MeshBasicMaterial({ color });
-  return new THREE.Mesh(geo, mat);
+  return litMesh(geo, color, { roughness: 0.35, metalness: 0 });
 }
 
 scene.add(buildWireTube(0, 0.09, COLOR_WIRE_LIVE));
@@ -209,8 +246,8 @@ scene.add(buildWireTube((Math.PI * 4) / 3, 0.09, COLOR_WIRE_GROUND));
 function buildPanel(width, height, depth, rows, cols) {
   const g = new THREE.Group();
   const caseGeo = new THREE.BoxGeometry(width, height, depth);
-  g.add(wireMesh(caseGeo, COLOR_ACCENT));
-  g.add(solidFill(caseGeo, 0x111111, 0.55));
+  g.add(litMesh(caseGeo, 0x2b2b28, { roughness: 0.4, metalness: 0.5 }));
+  g.add(accentEdges(caseGeo, COLOR_ACCENT, 0.3));
 
   const breakerW = (width * 0.8) / cols;
   const breakerH = (height * 0.65) / rows;
@@ -219,17 +256,25 @@ function buildPanel(width, height, depth, rows, cols) {
 
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      const breaker = wireMesh(
-        new THREE.BoxGeometry(breakerW * 0.7, breakerH * 0.7, depth * 0.5),
-        COLOR_ACCENT,
-        0.8
-      );
+      const breakerGeo = new THREE.BoxGeometry(breakerW * 0.7, breakerH * 0.7, depth * 0.5);
+      const breaker = litMesh(breakerGeo, 0xdcdcd4, { roughness: 0.5, metalness: 0 });
       breaker.position.set(
         startX + c * breakerW,
         startY - r * breakerH,
         depth * 0.3
       );
       g.add(breaker);
+
+      const led = new THREE.Mesh(
+        new THREE.CircleGeometry(breakerW * 0.08, 8),
+        new THREE.MeshBasicMaterial({ color: COLOR_ACCENT })
+      );
+      led.position.set(
+        startX + c * breakerW,
+        startY - r * breakerH + breakerH * 0.22,
+        depth * 0.3 + depth * 0.26
+      );
+      g.add(led);
     }
   }
   return g;
@@ -250,10 +295,10 @@ scene.add(floorPanel);
 // Prekidač (waypoint 14)
 // ============================================================
 const switchGroup = new THREE.Group();
-const switchPlate = wireMesh(new THREE.BoxGeometry(0.24, 0.24, 0.02), COLOR_ACCENT);
-switchPlate.add(solidFill(new THREE.BoxGeometry(0.24, 0.24, 0.02), 0x111111, 0.9));
+const switchPlate = litMesh(new THREE.BoxGeometry(0.24, 0.24, 0.02), 0xe9e4d4, { roughness: 0.45, metalness: 0 });
 switchGroup.add(switchPlate);
-const rocker = wireMesh(new THREE.BoxGeometry(0.09, 0.14, 0.03), COLOR_ACCENT);
+switchGroup.add(accentEdges(new THREE.BoxGeometry(0.24, 0.24, 0.02), COLOR_ACCENT, 0.3));
+const rocker = litMesh(new THREE.BoxGeometry(0.09, 0.14, 0.03), 0xf5f2e8, { roughness: 0.35, metalness: 0 });
 rocker.position.z = 0.02;
 switchGroup.add(rocker);
 switchGroup.position.set(5.65, 1.4, -29.3);
@@ -264,8 +309,9 @@ scene.add(switchGroup);
 // Sijalica (waypoint 16) — filament + glow sprite (bez real-time svetla, jeftinije)
 // ============================================================
 const bulbGroup = new THREE.Group();
-const bulbGeo = new THREE.SphereGeometry(0.16, 12, 8);
-bulbGroup.add(wireMesh(bulbGeo, COLOR_ACCENT, 0.7));
+const bulbGeo = new THREE.SphereGeometry(0.16, 16, 12);
+const bulbGlass = litMesh(bulbGeo, 0xfff6df, { roughness: 0.15, metalness: 0, opacity: 0.35 });
+bulbGroup.add(bulbGlass);
 
 const filamentPts = [];
 for (let i = 0; i <= 8; i++) {
@@ -277,7 +323,7 @@ for (let i = 0; i <= 8; i++) {
   ));
 }
 const filamentGeo = new THREE.BufferGeometry().setFromPoints(filamentPts);
-const filament = new THREE.Line(filamentGeo, new THREE.LineBasicMaterial({ color: COLOR_ACCENT }));
+const filament = new THREE.Line(filamentGeo, new THREE.LineBasicMaterial({ color: 0xfff3c4 }));
 bulbGroup.add(filament);
 
 function makeGlowTexture() {
@@ -375,14 +421,22 @@ function updateCamera() {
   tmpTarget.copy(cameraCurve.getPointAt(lookT));
   camera.lookAt(tmpTarget);
 
+  // "baterijska lampa" prati kameru i gleda u istom pravcu
+  headlamp.position.copy(p);
+  headlampTarget.position.copy(tmpTarget);
+
   // portal prsten na utičnici blago pulsira, jeftino (samo scale)
   const pulse = 1 + Math.sin(performance.now() * 0.003) * 0.05;
   portalRing.scale.set(pulse, pulse, 1);
 
-  // glow sijalice se pojačava kako se kamera približava kraju putanje
+  // glow i svetlo sijalice se pojačavaju kako se kamera približava kraju putanje
   const glowStart = 0.9;
   const glowT = Math.max(0, (currentProgress - glowStart) / (1 - glowStart));
   glowSprite.material.opacity = glowT;
+  bulbLight.intensity = glowT * 2.4;
+  filament.material.color.setRGB(1, 0.95 - glowT * 0.15, 0.77 - glowT * 0.4);
+  bulbGlass.material.emissive.setHex(0xfff3c4);
+  bulbGlass.material.emissiveIntensity = glowT * 0.9;
 }
 
 // ============================================================
