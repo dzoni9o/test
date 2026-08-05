@@ -3,54 +3,50 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Scroll Frame Sequence 3D — Test</title>
+<title>Scroll 3D Vožnja — Kroz Instalaciju</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-  <!-- Loading screen (blocking, shown until first PRELOAD_BLOCKING_COUNT frames are ready) -->
+  <!-- Loading screen (blocking, shown until the 3D scene is built and first frame rendered) -->
   <div id="loading-screen">
-    <div id="loading-text">UČITAVANJE...</div>
-    <div id="loading-bar-track">
-      <div id="loading-bar-fill"></div>
-    </div>
-    <div id="loading-percent">0%</div>
+    <div id="loading-text">UČITAVANJE 3D SCENE...</div>
   </div>
 
   <!-- FPS counter (test-only, remove <div id="fps-counter"> block + its JS to strip) -->
   <div id="fps-counter">FPS: --</div>
 
-  <!-- Fullscreen fixed canvas, sits behind everything -->
+  <!-- Fullscreen fixed canvas, sits behind everything — Three.js renders into this -->
   <canvas id="scene"></canvas>
 
   <!-- Scroll spacer: its height defines total scroll length (SCROLL_LENGTH_VH in script.js) -->
   <div id="scroll-spacer"></div>
 
-  <!-- Overlay test sections, fixed above canvas, fade in/out at set scroll % -->
+  <!-- Overlay narrative sections, fixed above canvas, fade in/out at set scroll % -->
   <section class="fade-section" id="section-1">
     <div class="fade-section__inner">
-      <h2>01 / POKRETANJE</h2>
-      <p>Placeholder tekst za prvu sekciju. Pojavljuje se oko 25% scrolla.
-      Ovde ide opis prve faze vožnje ili proizvoda.</p>
+      <h2>01 / KROZ UTIČNICU</h2>
+      <p>Kamera ulazi kroz zidnu utičnicu — tamo gde struja stiže do vas.
+      Iza plastične maske, provodnici nastavljaju put kroz zid.</p>
     </div>
   </section>
 
   <section class="fade-section" id="section-2">
     <div class="fade-section__inner">
-      <h2>02 / SREDINA PUTA</h2>
-      <p>Placeholder tekst za drugu sekciju. Pojavljuje se oko 50% scrolla.
-      Ovde ide dodatni tehnički detalj ili feature opis.</p>
+      <h2>02 / RAZVODNA TABLA</h2>
+      <p>Provodnici iz buzira se spajaju u razvodnoj tabli stana —
+      centru cele instalacije, gde se struja raspoređuje dalje.</p>
     </div>
   </section>
 
   <section class="fade-section" id="section-3">
     <div class="fade-section__inner">
-      <h2>03 / FINALE</h2>
-      <p>Placeholder tekst za treću sekciju. Pojavljuje se oko 75% scrolla.
-      Ovde ide zaključak, CTA ili poslednja poruka.</p>
+      <h2>03 / PREKIDAČ → SIJALICA</h2>
+      <p>Signal stiže do prekidača na zidu i pali sijalicu.
+      Put od utičnice do svetla je završen.</p>
     </div>
   </section>
 
-  <script src="script.js"></script>
+  <script type="module" src="script.js"></script>
 </body>
 </html>

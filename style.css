@@ -60,25 +60,6 @@ html, body {
   letter-spacing: 0.2em;
 }
 
-#loading-bar-track {
-  width: 60vw;
-  max-width: 320px;
-  height: 4px;
-  background: rgba(234, 255, 0, 0.15);
-}
-
-#loading-bar-fill {
-  height: 100%;
-  width: 0%;
-  background: var(--fg);
-  transition: width 0.15s linear;
-}
-
-#loading-percent {
-  font-size: 12px;
-  opacity: 0.7;
-}
-
 /* FPS counter — test-only overlay, top-left corner */
 #fps-counter {
   position: fixed;
