@@ -1,4 +1,8 @@
 import * as THREE from "./vendor/three/three.module.min.js";
+import { EffectComposer } from "./vendor/three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "./vendor/three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "./vendor/three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "./vendor/three/examples/jsm/postprocessing/OutputPass.js";
 
 // ============================================================
 // CONFIG — podesi ove vrednosti za test
@@ -8,6 +12,15 @@ const EASE_FACTOR = 0.06;         // 0-1, koliko brzo kamera teži ka scroll cil
 const LOOK_AHEAD = 0.015;         // koliko daleko napred na putanji kamera "gleda" (0-1 udeo putanje)
 const SHOW_FPS = true;            // prikaz FPS brojača u gornjem levom uglu
 const FOV = 62;
+const PIXEL_RATIO_CAP = 2;        // gornja granica devicePixelRatio (manje = brže na mobilnom)
+
+// Bloom (glow na sijalici/LED/portalu) — najskuplji vizuelni efekat.
+// Ako FPS padne na telefonu, prvo probaj BLOOM_ENABLED = false.
+const BLOOM_ENABLED = true;
+const BLOOM_RESOLUTION_SCALE = 0.6; // udeo rezolucije ekrana korišćen za bloom baffer
+const BLOOM_STRENGTH = 0.55;
+const BLOOM_RADIUS = 0.4;
+const BLOOM_THRESHOLD = 0.82;
 
 // Pozicije narativnih beat-ova (0-1 udeo ukupne putanje) i širina fade zone teksta oko njih
 const SECTION_POSITIONS = [0.20, 0.55, 0.88]; // utičnica / tabla / prekidač+sijalica
@@ -41,7 +54,7 @@ scrollSpacer.style.height = `${SCROLL_LENGTH_VH}vh`;
 // Renderer / scene / camera
 // ============================================================
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, PIXEL_RATIO_CAP));
 renderer.setClearColor(COLOR_BG, 1);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -76,12 +89,87 @@ const bulbLight = new THREE.PointLight(0xffdca8, 0, 6, 2);
 bulbLight.castShadow = false;
 scene.add(bulbLight);
 
+// Sitno proceduralno "nebo" (vertikalni gradijent) pretvoreno u environment
+// mapu preko PMREM-a — daje realne specularne odsjaje na metalu/staklu/plastici
+// bez potrebe za HDR fajlom, jednokratan trošak pri pokretanju.
+function makeEnvTexture() {
+  const cvs = document.createElement("canvas");
+  cvs.width = 4;
+  cvs.height = 64;
+  const c = cvs.getContext("2d");
+  const grad = c.createLinearGradient(0, 0, 0, 64);
+  grad.addColorStop(0, "#4a5266");
+  grad.addColorStop(0.5, "#181712");
+  grad.addColorStop(1, "#040403");
+  c.fillStyle = grad;
+  c.fillRect(0, 0, 4, 64);
+  const tex = new THREE.CanvasTexture(cvs);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const pmremGenerator = new THREE.PMREMGenerator(renderer);
+scene.environment = pmremGenerator.fromEquirectangular(makeEnvTexture()).texture;
+pmremGenerator.dispose();
+
+// ============================================================
+// Teksture (brick/hardwood iz three.js primer biblioteke, MIT) —
+// smanjene/rekompresovane za mobilni (ukupno ~300KB)
+// ============================================================
+const textureLoader = new THREE.TextureLoader();
+
+function loadTex(file, { srgb = false, repeat = [1, 1] } = {}) {
+  const tex = textureLoader.load(`vendor/textures/${file}`);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat[0], repeat[1]);
+  if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const brickDiffuse = loadTex("brick_diffuse.jpg", { srgb: true, repeat: [2, 1] });
+const brickBump = loadTex("brick_bump.jpg", { repeat: [2, 1] });
+const brickRoughness = loadTex("brick_roughness.jpg", { repeat: [2, 1] });
+
+const woodDiffuse = loadTex("hardwood2_diffuse.jpg", { srgb: true, repeat: [4, 30] });
+const woodBump = loadTex("hardwood2_bump.jpg", { repeat: [4, 30] });
+const woodRoughness = loadTex("hardwood2_roughness.jpg", { repeat: [4, 30] });
+
+const metalRoughness = loadTex("roughness_map.jpg", { repeat: [2, 2] });
+
+// ============================================================
+// Post-processing: bloom (glow na sijalici, portal prstenu, LED
+// diodama) — daje "video-game" izgled umesto ravnog renderа.
+// ============================================================
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+let bloomPass = null;
+if (BLOOM_ENABLED) {
+  bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(
+      window.innerWidth * BLOOM_RESOLUTION_SCALE,
+      window.innerHeight * BLOOM_RESOLUTION_SCALE
+    ),
+    BLOOM_STRENGTH,
+    BLOOM_RADIUS,
+    BLOOM_THRESHOLD
+  );
+  composer.addPass(bloomPass);
+}
+composer.addPass(new OutputPass());
+
 function resizeRenderer() {
   const w = window.innerWidth;
   const h = window.innerHeight;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  composer.setSize(w, h);
+  if (bloomPass) {
+    // composer.setSize() just reset bloom's internal buffers to full res —
+    // shrink them back down for perf (bloom doesn't need full sharpness).
+    bloomPass.setSize(w * BLOOM_RESOLUTION_SCALE, h * BLOOM_RESOLUTION_SCALE);
+  }
   needsRender = true;
 }
 
@@ -144,40 +232,21 @@ function accentEdges(geometry, color = COLOR_ACCENT, opacity = 0.5) {
 // ============================================================
 // Scena: pod / soba (kontekst na početku putanje)
 // ============================================================
-function makeFloorTexture() {
-  const size = 256;
-  const cvs = document.createElement("canvas");
-  cvs.width = cvs.height = size;
-  const c = cvs.getContext("2d");
-  c.fillStyle = "#232320";
-  c.fillRect(0, 0, size, size);
-  c.strokeStyle = "rgba(234,255,0,0.10)";
-  c.lineWidth = 2;
-  const step = size / 8;
-  for (let i = 0; i <= 8; i++) {
-    c.beginPath();
-    c.moveTo(i * step, 0);
-    c.lineTo(i * step, size);
-    c.stroke();
-    c.beginPath();
-    c.moveTo(0, i * step);
-    c.lineTo(size, i * step);
-    c.stroke();
-  }
-  const tex = new THREE.CanvasTexture(cvs);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(10, 40);
-  return tex;
-}
-
-const floor = litMesh(new THREE.PlaneGeometry(14, 50), 0xffffff, { roughness: 0.95, metalness: 0 });
-floor.material.map = makeFloorTexture();
+const floor = litMesh(new THREE.PlaneGeometry(14, 50), 0xffffff, { roughness: 1, metalness: 0 });
+floor.material.map = woodDiffuse;
+floor.material.bumpMap = woodBump;
+floor.material.bumpScale = 0.015;
+floor.material.roughnessMap = woodRoughness;
 floor.rotation.x = -Math.PI / 2;
 floor.position.set(0, 0, -10);
 scene.add(floor);
 
 const wallGeo = new THREE.PlaneGeometry(6, 3);
-const wall = litMesh(wallGeo, 0x38352e, { roughness: 0.92, metalness: 0 });
+const wall = litMesh(wallGeo, 0xffffff, { roughness: 1, metalness: 0 });
+wall.material.map = brickDiffuse;
+wall.material.bumpMap = brickBump;
+wall.material.bumpScale = 0.02;
+wall.material.roughnessMap = brickRoughness;
 wall.position.set(0, 1.5, 0.85);
 scene.add(wall);
 
@@ -246,7 +315,9 @@ scene.add(buildWireTube((Math.PI * 4) / 3, 0.09, COLOR_WIRE_GROUND));
 function buildPanel(width, height, depth, rows, cols) {
   const g = new THREE.Group();
   const caseGeo = new THREE.BoxGeometry(width, height, depth);
-  g.add(litMesh(caseGeo, 0x2b2b28, { roughness: 0.4, metalness: 0.5 }));
+  const caseMesh = litMesh(caseGeo, 0x3a3a38, { roughness: 0.55, metalness: 0.8 });
+  caseMesh.material.roughnessMap = metalRoughness;
+  g.add(caseMesh);
   g.add(accentEdges(caseGeo, COLOR_ACCENT, 0.3));
 
   const breakerW = (width * 0.8) / cols;
@@ -455,7 +526,7 @@ function tick(now) {
   if (needsRender) {
     updateCamera();
     updateSections();
-    renderer.render(scene, camera);
+    composer.render();
     needsRender = false;
   }
 
@@ -471,7 +542,7 @@ function boot() {
   updateScrollProgress();
   updateCamera();
   updateSections();
-  renderer.render(scene, camera);
+  composer.render();
 
   loadingScreen.classList.add("hidden");
   requestAnimationFrame(tick);
